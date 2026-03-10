@@ -1,0 +1,13 @@
+{
+  "type": "object",
+  "required": ["event_id", "user_id", "event_type", "topic_id", "event_ts"],
+  "properties": {
+    "event_id": { "type": "string" },
+    "user_id": { "type": "string" },
+    "event_type": { "type": "string" },
+    "topic_id": { "type": "string" },
+    "score": { "type": ["number", "null"] },
+    "duration_seconds": { "type": ["number", "null"] },
+    "event_ts": { "type": "string" }
+  }
+}
