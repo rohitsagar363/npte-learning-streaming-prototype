@@ -1,62 +1,173 @@
-# NPTE Learning Streaming Prototype
+NPTE Learning Intelligence Platform
+====================================
 
-A real-time data platform designed to transform physiotherapy domain knowledge into a structured learning experience for NPTE candidates using an event-driven architecture.
+Streaming + graph-based recommendation engine for physiotherapy education. It ingests student learning events, detects weak topics in real time, and uses a Neo4j knowledge graph to suggest prerequisite or related content for National Physical Therapy Examination (NPTE) prep.
 
-## 🎯 Project Goal
-To build an intelligence platform that ingests NPTE-related content (topics, cases, outcome measures), enriches it using LLMs, and provides personalized study recommendations through real-time stream processing.
+Problem Statement
+-----------------
+- Students must master hundreds of musculoskeletal, neurological, and outcome-measure concepts.
+- Traditional platforms are static: they rarely detect weak topics automatically, track signals in real time, or recommend prerequisites dynamically.
+- This project demonstrates a streaming-first architecture that converts learning activity into actionable study recommendations.
 
-## 🏗 Architecture
-The system follows a medallion-style data architecture integrated with a streaming backbone:
-* **Ingestion Layer:** Batch and streaming ingestion of PT resources (CSV seeds, medical abstracts, and reference links).
-* **Streaming Layer:** Redpanda (Kafka-compatible) for the event backbone and Apache Flink for real-time processing of user learning signals (e.g., quiz attempts, topic views).
-* **Storage Layer:** PostgreSQL for structured relational data and Neo4j for modeling complex topic dependencies and prerequisite graphs.
-* **AI Layer:** Local LLM pipelines (via Ollama) for automated summarization, quiz generation, and clinical case enrichment.
-
-## 🛠 Services
-* **npte-postgres:** Primary relational store for resources, quizzes, and user progress.
-* **npte-redpanda:** Event backbone for streaming learning activity.
-* **npte-flink:** Stream processing engine for detecting weak areas and generating signals.
-* **npte-neo4j:** Knowledge graph for relationship-heavy recommendations.
-* **jobmanager/taskmanager:** Flink cluster components for distributed processing.
-
-## 💻 Commands
-
-### Start Infrastructure
-```bash
-docker compose up -d
-
-# Create tables
-python app/database/create_tables.py
-
-# Verify tables exist
-docker exec -it npte-postgres psql -U postgres -d npte -c "\dt"
-
-python scripts/inspect_postgres.py
-
-# Create directory in container
-docker exec -it npte-flink-jobmanager mkdir -p /opt/flink/usrlib/
-
-# Copy JAR
-docker cp target/learning-events-job-1.0-SNAPSHOT.jar npte-flink-jobmanager:/opt/flink/usrlib/
+Architecture Overview
+---------------------
+Event flow:
 
 ```
+Student Events
+   │
+   ▼
+Redpanda (Kafka API)
+   │
+   ▼
+Apache Flink (stream processing)
+   │
+   ▼
+PostgreSQL (aggregated learning signals)
+   │
+   ▼
+Neo4j (topic graph)
+   │
+   ▼
+Recommendation Engine (Python)
+```
 
-✅ What is Implemented
-Infrastructure: Multi-service Docker Compose setup (Postgres, Redpanda, Neo4j, Flink).
+Architecture Diagram:
 
-Data Modeling: Initial PostgreSQL schema for topics, learning resources, and user profiles.
+<p align="center">
+  <img src="docs/architecture.png" alt="NPTE architecture diagram" width="900">
+</p>
 
-Connectivity: Python-to-Postgres connection logic with support for custom port mapping (5433:5432) to avoid local host conflicts on macOS.
+Layer | Technology | Role
+----- | ---------- | ----
+Event Streaming | Redpanda (Kafka API) | High-throughput ingestion
+Stream Processing | Apache Flink | Real-time aggregation of learning signals
+Relational Storage | PostgreSQL | Persistent learning metrics
+Graph Database | Neo4j | Topic relationships and prerequisites
+Recommendation Engine | Python | Graph-based study recommendations
+Container Runtime | Docker | Local distributed stack
 
-DevOps: Basic docker cp workflows for deploying Flink job JARs and directory initialization.
+Key Features
+------------
+- **Real-time signal detection:** Processes topic views, quiz attempts, and case completions; flags weak topics when wrong_count ≥ 2 or avg_score < 60.
+- **Knowledge graph:** Encodes clinical relationships (e.g., `ACL Injury -> PREREQUISITE_FOR -> ACL Rehab Phases`) to surface prerequisites, related concepts, and outcome-measure reviews.
+- **End-to-end demo:** Producer → Flink job → Postgres aggregates → Neo4j graph → recommendation generation.
 
-🚀 What is Next
-Event Schemas: Define Avro/JSON schemas for topic_viewed and quiz_attempted events in the Redpanda cluster.
+Event Schema
+------------
+```json
+{
+  "event_id": "uuid",
+  "user_id": "u1",
+  "event_type": "quiz_attempted",
+  "topic_id": "acl_injury",
+  "score": 40,
+  "duration_seconds": 60,
+  "event_ts": "2026-03-10T21:31:13Z"
+}
+```
 
-Flink Jobs: Implement the first Flink stream job to aggregate user performance and trigger weak-area signals.
+Supported event types:
 
-Neo4j Integration: Populate the graph database with topic-to-topic relationships (e.g., "Anatomy" is a prerequisite for "Rehab").
+Event | Meaning
+---- | -------
+topic_viewed | Student opened a study topic
+quiz_attempted | Student attempted a quiz
+case_completed | Student completed a clinical case
 
-LLM Refinement: Improving the robust parsing of JSON outputs from local Ollama models (phi3.5 and qwen2.5).
+Flink Stream Processing Logic
+-----------------------------
+- Aggregates by `(user_id, topic_id)`.
+- Metrics: attempts, average score, incorrect attempts, topic views.
+- Weak-topic rule: `wrong_count >= 2 OR avg_score < 60`.
+- Results sink: `user_topic_stats` in PostgreSQL.
 
-Note: If you encounter a role "postgres" does not exist error, ensure your local Mac Postgres service is stopped (brew services stop postgresql) or verify your docker-compose.yml port mapping is set to 5434:5432.
+Graph-Based Recommendation Logic
+--------------------------------
+1) Detect weak topic.  
+2) Query Neo4j:
+   ```
+   MATCH (t:Topic {topic_id:$topic_id})-[:PREREQUISITE_FOR|RELATED_TO]->(r:Topic)
+   RETURN r
+   ```
+3) Store recommendation in `recommendation_signals`.
+
+Example:
+
+Weak Topic | Recommendation
+--------- | --------------
+ACL Injury | ACL Rehab Phases
+
+Project Structure
+-----------------
+```
+npte-learning-streaming-prototype
+│
+├── docker/                 # docker-compose stack
+├── flink-job/              # Flink streaming job
+├── producer/               # Python event producer
+├── postgres/               # SQL schema + seed topics
+├── neo4j/                  # Graph seeds + queries
+├── scripts/                # Inspection + recommendation helpers
+└── docs/                   # Architecture diagram (optional)
+```
+
+Local Deployment
+----------------
+1) **Start infrastructure**
+   - `docker compose -f docker/docker-compose.yml up -d`
+   - Ports: Postgres 5434, Neo4j 7474/7687, Redpanda 9092, Flink UI 8081.
+
+2) **Initialize databases**
+   - PostgreSQL  
+     - `cat postgres/schema.sql | docker exec -i npte-postgres psql -U postgres -d npte`  
+     - `cat postgres/seed_topics.sql | docker exec -i npte-postgres psql -U postgres -d npte`
+   - Neo4j  
+     - `cat neo4j/seed_graph.cypher | docker exec -i npte-neo4j cypher-shell -u neo4j -p password123`
+
+3) **Deploy Flink job**
+   - `cd flink-job && mvn clean package`
+   - `docker cp target/learning-events-job-1.0-SNAPSHOT.jar npte-flink-jobmanager:/opt/flink/usrlib/`
+   - `docker exec -it npte-flink-jobmanager flink run /opt/flink/usrlib/learning-events-job-1.0-SNAPSHOT.jar`
+   - UI: http://localhost:8081
+
+4) **Run event producer**
+   - `source .venv/bin/activate`
+   - `python producer/app.py`
+
+5) **Inspect aggregates**
+   - `docker exec -it npte-postgres psql -U postgres -d npte -c "SELECT * FROM user_topic_stats;"`
+
+6) **Generate recommendations**
+   - `python scripts/generate_recommendations.py`
+   - `docker exec -it npte-postgres psql -U postgres -d npte -c "SELECT * FROM recommendation_signals;"`
+
+Observability
+-------------
+- Flink Dashboard: http://localhost:8081
+- Neo4j Browser: http://localhost:7474
+- Redpanda topic inspection: `docker exec -it npte-redpanda rpk topic consume learning-events`
+
+Production Improvements
+-----------------------
+- Schema registry for event contracts.
+- Exactly-once guarantees and checkpointed stateful operators.
+- Event deduplication by event_id.
+- Kubernetes deployment for Flink and brokers.
+- Observability via Prometheus + Grafana.
+- Feature store integration for ML-driven recommendations.
+
+Tech Stack
+----------
+Category | Technology
+-------- | ----------
+Streaming | Redpanda / Kafka
+Stream Processing | Apache Flink
+Relational Storage | PostgreSQL
+Graph Storage | Neo4j
+Recommendation Engine | Python
+Container Runtime | Docker
+
+Why This Architecture Matters
+-----------------------------
+Demonstrates how stream processing plus knowledge graphs enable adaptive learning platforms, medical education tools, and behavior-driven recommendation systems that react to learner performance in real time.
